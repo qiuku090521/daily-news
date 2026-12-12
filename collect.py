@@ -466,7 +466,7 @@ def render(data, path, wx=None):
 
 WMO = {
     0: ("晴", "☀️"), 1: ("晴间多云", "🌤"), 2: ("多云", "⛅"), 3: ("阴", "☁️"),
-    45: ("雾", "🌫"), 48: ("雾凇", "🌫"),
+    45: ("雾", "☁️"), 48: ("雾凇", "☁️"),
     51: ("小毛雨", "🌦"), 53: ("毛毛雨", "🌦"), 55: ("大毛雨", "🌧"),
     56: ("冻毛雨", "🌧"), 57: ("强冻毛雨", "🌧"),
     61: ("小雨", "🌦"), 63: ("中雨", "🌧"), 65: ("大雨", "🌧"),
@@ -597,6 +597,9 @@ def _wx_days_html(days):
                ("💧%d%%" % d["pop"]) if d["pop"] is not None and d["pop"] >= 20 else "",
                round(d["tmax"]), round(d["tmin"]))
         )
+    if days:
+        out.append('<div class="sunline">日出 %s · 日落 %s</div>'
+                   % (days[0]["sunrise"] or "--:--", days[0]["sunset"] or "--:--"))
     return "".join(out)
 
 
@@ -664,7 +667,7 @@ main{padding:6px 12px 48px;max-width:720px;margin:0 auto}
 .hero{background:linear-gradient(135deg,rgba(90,140,255,.16),rgba(90,140,255,.05));border-radius:16px;padding:18px 16px 16px;margin:12px 0 6px}
 .nowicon{font-size:34px;line-height:1}
 .nowtemp{font-size:56px;font-weight:200;line-height:1.05;letter-spacing:-2px}
-.nowtemp span{font-size:26px;vertical-align:top;opacity:.5}
+.nowtemp span{font-size:24px;vertical-align:super;opacity:.5;margin-left:-2px}
 .nowtext{font-size:15px;opacity:.85;margin-top:2px}
 .nowmeta{font-size:12px;opacity:.55;margin-top:6px}
 .sec{font-size:12px;font-weight:600;opacity:.5;letter-spacing:1px;margin:22px 4px 8px}
@@ -677,6 +680,7 @@ main{padding:6px 12px 48px;max-width:720px;margin:0 auto}
 .dtemp{width:76px;text-align:right;font-size:14px}
 .dtemp b{font-weight:600}
 .dtemp span{opacity:.5;margin-left:6px}
+.sunline{font-size:11.5px;opacity:.45;margin:8px 6px 0}
 .hgroup{margin:10px 0 4px}
 .hlabel{font-size:12px;opacity:.55;margin:0 4px 6px}
 .hscroll{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;-webkit-overflow-scrolling:touch}
@@ -761,6 +765,11 @@ function aqiLv(a){
 }
 function r0(x){ return Math.round(x); }
 function pad(n){ return n<10 ? "0"+n : ""+n; }
+function nextDay(s){
+  var y = +s.slice(0,4), m = +s.slice(5,7), d = +s.slice(8,10);
+  var dt = new Date(y, m-1, d); dt.setDate(dt.getDate()+1);
+  return dt.getFullYear()+"-"+pad(dt.getMonth()+1)+"-"+pad(dt.getDate());
+}
 
 function render(w, air){
   var d = w.daily, h = w.hourly, c = w.current;
@@ -785,13 +794,15 @@ function render(w, air){
       '<div class="dpop">'+(pop>=20 ? '💧'+pop+'%' : '')+'</div>'+
       '<div class="dtemp"><b>'+r0(d.temperature_2m_max[i])+'°</b><span>'+r0(d.temperature_2m_min[i])+'°</span></div></div>';
   }
+  if (d.sunrise && d.sunrise[0]) {
+    html += '<div class="sunline">日出 '+d.sunrise[0].slice(11,16)+' · 日落 '+d.sunset[0].slice(11,16)+'</div>';
+  }
   document.getElementById("days").innerHTML = html;
 
-  var now = new Date();
-  var tk = now.getFullYear()+"-"+pad(now.getMonth()+1)+"-"+pad(now.getDate());
-  var tm = new Date(now.getTime()+86400000);
-  var mk = tm.getFullYear()+"-"+pad(tm.getMonth()+1)+"-"+pad(tm.getDate());
-  var curHour = now.getFullYear()+"-"+pad(now.getMonth()+1)+"-"+pad(now.getDate())+"T"+pad(now.getHours())+":00";
+  var ct = (c && c.time) ? c.time : "";
+  var tk = ct ? ct.slice(0,10) : "";
+  var mk = tk ? nextDay(tk) : "";
+  var curHour = ct ? ct.slice(0,13) + ":00" : "";
   var blocks = "";
   [[ "今天", tk, curHour ], [ "明天", mk, null ]].forEach(function(g){
     var cells = "";
