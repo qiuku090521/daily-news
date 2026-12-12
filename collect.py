@@ -245,6 +245,96 @@ def list_models(key):
         print("[列模型失败] %s" % ex)
 
 
+def close_json(s):
+    """把被截断的 JSON 补齐括号，尽量救回来。"""
+    stack, in_str, esc = [], False, False
+    for ch in s:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch in "{[":
+                stack.append("}" if ch == "{" else "]")
+            elif ch in "}]":
+                if stack:
+                    stack.pop()
+    out = s + ('"' if in_str else "")
+    out = re.sub(r",\s*$", "", out.rstrip())
+    return out + "".join(reversed(stack))
+
+
+def salvage_objects(text):
+    """从残缺文本里逐个抠出完整的小对象（不管外层括号是否配对）。"""
+    found, stack, in_str, esc = [], [], False, False
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            stack.append(i)
+        elif ch == "}" and stack:
+            start = stack.pop()
+            seg = text[start:i + 1]
+            try:
+                obj = json.loads(seg)
+            except Exception:
+                continue
+            if isinstance(obj, dict):
+                found.append(obj)
+    memes = [o for o in found if "word" in o]
+    news = [o for o in found if "title" in o or "link" in o]
+    return {"memes": memes, "interests": [], "news": news}
+
+
+def normalize(data):
+    """保证三个字段都存在且是列表，缺了也不炸。"""
+    if isinstance(data, list):
+        data = {
+            "memes": [d for d in data if isinstance(d, dict) and d.get("kind") == "meme"],
+            "interests": [],
+            "news": [d for d in data if isinstance(d, dict) and d.get("kind") != "meme"],
+        }
+    if not isinstance(data, dict):
+        data = {}
+    for k in ("memes", "interests", "news"):
+        if not isinstance(data.get(k), list):
+            data[k] = []
+    return data
+
+
+def parse_result(text):
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text)
+    try:
+        return normalize(json.loads(text))
+    except Exception:
+        print("[JSON 截断或破损，尝试补全]")
+    try:
+        return normalize(json.loads(close_json(text)))
+    except Exception:
+        print("[补全失败，改为逐条抢救]")
+    data = salvage_objects(text)
+    print("[抢救结果] memes=%d news=%d" % (len(data["memes"]), len(data["news"])))
+    if not data["memes"] and not data["news"]:
+        print("[前 300 字] " + text[:300])
+        raise SystemExit("模型返回无法解析")
+    return normalize(data)
+
+
 def summarize(payload_data, key, model):
     prompt = (
         PROMPT.replace("__MEME_COUNT__", str(MEME_COUNT))
@@ -257,8 +347,8 @@ def summarize(payload_data, key, model):
     )
 
     configs = [
-        {"responseMimeType": "application/json", "temperature": 0.6},
-        {"temperature": 0.6},
+        {"responseMimeType": "application/json", "temperature": 0.6, "maxOutputTokens": 8192},
+        {"temperature": 0.6, "maxOutputTokens": 8192},
         {},
     ]
     r = None
@@ -287,14 +377,11 @@ def summarize(payload_data, key, model):
         raise SystemExit("调用 Gemini 失败，原因见上面打印的响应体")
 
     node = r.json()["candidates"][0]
-    text = node["content"]["parts"][0]["text"].strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text)
-    try:
-        return json.loads(text)
-    except Exception:
-        print("[返回不是合法 JSON，前 500 字] " + text[:500])
-        raise
+    reason = node.get("finishReason", "")
+    if reason and reason != "STOP":
+        print("[注意] 模型结束原因: %s（可能是输出被截断）" % reason)
+    text = node["content"]["parts"][0]["text"]
+    return parse_result(text)
 
 
 def render_meme(m):
