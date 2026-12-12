@@ -1,4 +1,4 @@
-package com.qiku.brief;
+﻿package com.qiku.brief;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -97,10 +97,15 @@ public class MainActivity extends Activity {
 
         setContentView(web);
         if (online()) {
-            web.loadUrl(HOME);
+            web.loadUrl(freshUrl());
         } else {
             showSnapshot("当前没有网络");
         }
+    }
+
+    /** 每次带一个时间戳，绕开网页与 WebView 的缓存，保证拿到最新一期。 */
+    private String freshUrl() {
+        return HOME + "?t=" + System.currentTimeMillis();
     }
 
     private boolean online() {
@@ -191,11 +196,11 @@ public class MainActivity extends Activity {
         if (web == null) return;
         if (showingCache && online()) {
             showingCache = false;
-            web.loadUrl(HOME);
+            web.loadUrl(freshUrl());
             return;
         }
         if (!showingCache && System.currentTimeMillis() - lastLoad > STALE_MS && online()) {
-            web.loadUrl(HOME);
+            web.loadUrl(freshUrl());
         }
     }
 
