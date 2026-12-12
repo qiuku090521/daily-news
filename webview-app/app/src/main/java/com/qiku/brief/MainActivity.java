@@ -2,26 +2,48 @@ package com.qiku.brief;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
+import android.webkit.ValueCallback;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import org.json.JSONTokener;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 /**
- * 单页阅读器：只显示一个 WebView，没有任何地址栏、标签页、菜单。
- * 站内和站外链接都在本组件内打开，返回键回退，退到首页再按一次则退出到桌面。
+ * 单页阅读器：
+ *  - 联网时拉取最新页面，并把渲染好的 HTML 存到应用私有目录
+ *  - 断网时自动用上次存档，顶部标注存档日期
+ *  - 任何链接都留在本 WebView 内，不启动外部浏览器
  */
 public class MainActivity extends Activity {
 
     private static final String HOME = "https://qiuku090521.github.io/daily-news/";
+    private static final String CACHE_HTML = "last.html";
+    private static final String CACHE_TIME = "last.time";
     private static final long STALE_MS = 15L * 60L * 1000L;
 
     private WebView web;
     private long lastLoad = 0L;
+    private boolean showingCache = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -42,6 +64,7 @@ public class MainActivity extends Activity {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
@@ -53,24 +76,125 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                // 一律留在本 WebView 内，不交给外部浏览器
                 return false;
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 lastLoad = System.currentTimeMillis();
+                if (!showingCache && url != null && url.startsWith("https://qiuku090521.github.io")) {
+                    saveSnapshot(view);
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    showSnapshot("网络没连上");
+                }
             }
         });
 
         setContentView(web);
-        web.loadUrl(HOME);
+        if (online()) {
+            web.loadUrl(HOME);
+        } else {
+            showSnapshot("当前没有网络");
+        }
+    }
+
+    private boolean online() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkInfo ni = cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /** 页面加载完成后，把当前 DOM 存一份，供断网时使用。 */
+    private void saveSnapshot(final WebView view) {
+        view.evaluateJavascript("document.documentElement.outerHTML", new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                try {
+                    String html = new JSONTokener(value).nextValue().toString();
+                    if (html == null || html.length() < 200) return;
+                    writeFile(CACHE_HTML, html);
+                    writeFile(CACHE_TIME, String.valueOf(System.currentTimeMillis()));
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    /** 断网：读取上次存档，并在顶部插入一条提示。 */
+    private void showSnapshot(String reason) {
+        String html = readFile(CACHE_HTML);
+        if (html == null || html.isEmpty()) {
+            web.loadDataWithBaseURL(HOME,
+                    "<html><body style='font-family:sans-serif;padding:40px;color:#888'>"
+                            + "<h3>暂时没有内容</h3><p>" + reason + "，也没有可用的历史存档。</p>"
+                            + "<p>连上网后重新打开就会更新。</p></body></html>",
+                    "text/html", "utf-8", null);
+            return;
+        }
+
+        showingCache = true;
+        String stamp = readableTime(readFile(CACHE_TIME));
+        String banner = "<div style=\"margin:0;padding:10px 16px;background:#FFE9C7;color:#7A5100;"
+                + "font:13px/1.5 -apple-system,sans-serif;\">离线模式 · 显示 " + stamp + " 的存档，联网后会自动更新</div>";
+
+        String injected = html.replaceFirst("(?i)<body[^>]*>", "$0" + banner);
+        web.loadDataWithBaseURL(HOME, injected, "text/html", "utf-8", null);
+        Toast.makeText(this, "已切换到离线存档", Toast.LENGTH_SHORT).show();
+    }
+
+    private String readableTime(String ms) {
+        try {
+            long t = Long.parseLong(ms);
+            return new SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(new Date(t));
+        } catch (Exception e) {
+            return "上次";
+        }
+    }
+
+    private void writeFile(String name, String content) {
+        try {
+            FileOutputStream fos = openFileOutput(name, Context.MODE_PRIVATE);
+            fos.write(content.getBytes("UTF-8"));
+            fos.close();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String readFile(String name) {
+        File f = new File(getFilesDir(), name);
+        if (!f.exists()) return null;
+        try {
+            InputStream in = new FileInputStream(f);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            return new String(bos.toByteArray(), "UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (web != null && System.currentTimeMillis() - lastLoad > STALE_MS) {
+        if (web == null) return;
+        if (showingCache && online()) {
+            showingCache = false;
+            web.loadUrl(HOME);
+            return;
+        }
+        if (!showingCache && System.currentTimeMillis() - lastLoad > STALE_MS && online()) {
             web.loadUrl(HOME);
         }
     }

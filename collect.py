@@ -62,7 +62,8 @@ body{margin:0;background:#f7f7f8;color:#16181c;font:16px/1.65 -apple-system,"Not
 @media (prefers-color-scheme:dark){body{background:#111214;color:#e6e8eb}}
 header{padding:20px 16px 6px;max-width:720px;margin:0 auto}
 h1{font-size:19px;margin:0 0 4px;font-weight:700;letter-spacing:.5px}
-.ts{font-size:12px;opacity:.45}
+.date{font-size:15px;opacity:.8;margin-top:2px;font-weight:600;letter-spacing:.3px}
+.ts{font-size:12px;opacity:.45;margin-top:2px}
 main{padding:6px 12px 48px;max-width:720px;margin:0 auto}
 .sec{font-size:12px;font-weight:600;opacity:.5;letter-spacing:1px;margin:22px 4px 8px}
 .meme{background:linear-gradient(135deg,rgba(245,166,35,.16),rgba(245,166,35,.06));border-radius:14px;padding:13px 15px;margin:9px 0}
@@ -84,7 +85,7 @@ main{padding:6px 12px 48px;max-width:720px;margin:0 auto}
 </style>
 </head>
 <body>
-<header><h1>今日简报</h1><div class="ts">截至 __TIME__</div></header>
+<header><h1>今日简报</h1><div class="date">__DATE__</div><div class="ts">__TIME__ 更新</div></header>
 <main>
 __BODY__
 </main>
@@ -352,9 +353,11 @@ def render(data, path):
         parts.extend(render_card(n) for n in news)
 
     now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
-    out = TPL.replace("__TIME__", now.strftime("%Y-%m-%d %H:%M")).replace(
-        "__BODY__", "\n".join(parts)
-    )
+    weekday = "周" + "一二三四五六日"[now.weekday()]
+    date_text = "%d年%d月%d日 %s" % (now.year, now.month, now.day, weekday)
+    out = (TPL.replace("__DATE__", date_text)
+              .replace("__TIME__", now.strftime("%H:%M"))
+              .replace("__BODY__", "\n".join(parts)))
     path.write_text(out, encoding="utf-8")
 
 
