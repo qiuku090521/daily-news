@@ -1,0 +1,25 @@
+# 每日资讯源配置
+# 格式：以 "# group: 名字" 开头的行，给下面所有链接分组
+# 组名只影响喂给 AI 的标签，不影响抓取。空行和普通 # 注释会被忽略
+
+# group: 通用
+https://www.solidot.org/index.rss
+https://sspai.com/feed
+https://www.ithome.com/rss/
+https://feeds.bbci.co.uk/zhongwen/simp/rss.xml
+
+# group: 科技
+https://www.expreview.com/rss.php
+https://rss.mydrivers.com/rss.aspx?Tid=1
+
+# group: 游戏
+https://www.gcores.com/rss
+
+# group: 摄影
+# Reddit 的原生 RSS，能直接拿到标题；PentaxForums 和 DPReview 有 Cloudflare 拦截，先放进来试，跑不通就删
+https://www.reddit.com/r/pentax/.rss
+https://www.reddit.com/r/AnalogCommunity/.rss
+https://www.pentaxforums.com/news/rss.xml
+https://www.dpreview.com/feeds/news
+# Google 新闻关键词订阅：把宾得的最新报道都捞进来
+https://news.google.com/rss/search?q=Pentax+OR+%E5%AE%BE%E5%BE%97&hl=zh-CN&gl=CN&ceid=CN:zh-Hans

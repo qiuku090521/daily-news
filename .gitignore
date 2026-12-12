@@ -1,0 +1,14 @@
+# 本地运行产生的文件，不进仓库
+run_local.log
+__pycache__/
+*.pyc
+
+# 生成的页面由 Actions 每次重新产出，不用提交
+docs/
+
+# 本机专用的启动脚本
+run_local.bat
+run_local.ps1
+
+# 临时图片
+*.png
