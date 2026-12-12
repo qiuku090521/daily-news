@@ -3,12 +3,20 @@ package com.qiku.brief;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.webkit.ValueCallback;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -95,12 +103,53 @@ public class MainActivity extends Activity {
             }
         });
 
-        setContentView(web);
+        FrameLayout holder = new FrameLayout(this);
+        holder.addView(web, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        holder.addView(buildRadioEntry());
+        setContentView(holder);
         if (online()) {
             web.loadUrl(freshUrl());
         } else {
             showSnapshot(HOME, "当前没有网络");
         }
+    }
+
+    /** 右下角一个小圆钮，点开进广播页。不用的时候它不挡字。 */
+    private View buildRadioEntry() {
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+
+        TextView b = new TextView(this);
+        b.setText("FM");
+        b.setTextSize(12.5f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(Color.parseColor("#0A84FF"));
+        b.setGravity(Gravity.CENTER);
+
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(dark ? Color.parseColor("#EE2C2C2E") : Color.parseColor("#F2FFFFFF"));
+        g.setStroke(dp(1), dark ? Color.parseColor("#33FFFFFF") : Color.parseColor("#1A0A84FF"));
+        b.setBackground(g);
+        b.setElevation(dp(4));
+        b.setAlpha(0.94f);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(44), dp(44));
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.setMargins(0, 0, dp(14), dp(26));
+        b.setLayoutParams(lp);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, RadioActivity.class));
+            }
+        });
+        return b;
+    }
+
+    private int dp(float v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     /** 每个页面各自一个存档名，天气页和简报页互不覆盖。 */
