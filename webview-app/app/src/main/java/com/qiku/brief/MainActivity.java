@@ -1,4 +1,4 @@
-package com.qiku.brief;
+﻿package com.qiku.brief;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -84,6 +84,11 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String u = request.getUrl() == null ? "" : request.getUrl().toString();
+                if (u.startsWith("qiku://radio")) {
+                    startActivity(new Intent(MainActivity.this, RadioActivity.class));
+                    return true;
+                }
                 return false;
             }
 
@@ -91,7 +96,19 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 lastLoad = System.currentTimeMillis();
                 if (!showingCache && url != null && url.startsWith(HOST)) {
-                    saveSnapshot(view, url);
+                    final WebView target = view;
+                    final String pageUrl = url;
+                    if (!url.contains("weather")) {
+                        injectRadioEntry(view);
+                        view.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                saveSnapshot(target, pageUrl);
+                            }
+                        }, 500L);
+                    } else {
+                        saveSnapshot(view, url);
+                    }
                 }
             }
 
@@ -103,11 +120,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        FrameLayout holder = new FrameLayout(this);
-        holder.addView(web, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        holder.addView(buildRadioEntry());
-        setContentView(holder);
+        setContentView(web);
         if (online()) {
             web.loadUrl(freshUrl());
         } else {
@@ -115,41 +128,22 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 右下角一个小圆钮，点开进广播页。不用的时候它不挡字。 */
-    private View buildRadioEntry() {
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-
-        TextView b = new TextView(this);
-        b.setText("FM");
-        b.setTextSize(12.5f);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(Color.parseColor("#0A84FF"));
-        b.setGravity(Gravity.CENTER);
-
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(dark ? Color.parseColor("#EE2C2C2E") : Color.parseColor("#F2FFFFFF"));
-        g.setStroke(dp(1), dark ? Color.parseColor("#33FFFFFF") : Color.parseColor("#1A0A84FF"));
-        b.setBackground(g);
-        b.setElevation(dp(4));
-        b.setAlpha(0.94f);
-
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(44), dp(44));
-        lp.gravity = Gravity.BOTTOM | Gravity.END;
-        lp.setMargins(0, 0, dp(14), dp(26));
-        b.setLayoutParams(lp);
-        b.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(MainActivity.this, RadioActivity.class));
-            }
-        });
-        return b;
-    }
-
-    private int dp(float v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    /** 在天气那一行下面插一条同样式的广播入口，点它进广播页。 */
+    private void injectRadioEntry(WebView view) {
+        String js = "(function(){"
+                + "if(document.querySelector('a[href^=\"qiku://\"]'))return;"
+                + "var a=document.createElement('a');"
+                + "a.href='qiku://radio';"
+                + "a.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:10px;"
+                + "background:linear-gradient(135deg,rgba(255,150,80,.16),rgba(255,150,80,.05));"
+                + "border-radius:14px;padding:13px 15px;margin:8px 0 4px;text-decoration:none;color:inherit;';"
+                + "a.innerHTML='<span style=\"font-size:14.5px;line-height:1.45\">广播 · 央广 7 个台直播</span>"
+                + "<span style=\"font-size:12px;opacity:.5;white-space:nowrap\">收听  ›</span>';"
+                + "var w=document.querySelector('.wxentry');"
+                + "if(w&&w.parentNode){w.parentNode.insertBefore(a,w.nextSibling);}"
+                + "else{var m=document.querySelector('main')||document.body;m.insertBefore(a,m.firstChild);}"
+                + "})();";
+        view.evaluateJavascript(js, null);
     }
 
     /** 每个页面各自一个存档名，天气页和简报页互不覆盖。 */

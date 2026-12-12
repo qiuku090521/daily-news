@@ -24,8 +24,11 @@ import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 
 /**
  * 后台广播播放服务。
- * 用 ExoPlayer 播 HLS 直播流，比系统 MediaPlayer 对直播列表的支持稳得多。
- * 前台服务常驻，锁屏和切后台都不中断；定时到点自动停。
+ * 用 ExoPlayer 播 HLS 直播流；锁屏、切后台都不中断；定时到点自动停。
+ *
+ * 两个针对老机器的加固：
+ *  1. 不接管音频焦点，避免别的播放器占着焦点时我们一直静音等通知；
+ *  2. 起播 15 秒还没出声就重建一次，报错也自动重连两次。
  */
 public class RadioService extends Service {
 
@@ -37,6 +40,7 @@ public class RadioService extends Service {
     public static final String ACTION_STOP = "com.qiku.brief.RADIO_STOP";
     private static final String CHANNEL = "radio";
     private static final int NOTIF_ID = 71;
+    private static final int MAX_RETRY = 2;
 
     public interface Listener {
         void onRadioState(int state, String name, String error);
@@ -52,9 +56,27 @@ public class RadioService extends Service {
     private String error = "";
     private Listener listener;
     private boolean foreground = false;
-
-    /** 定时关闭：0 表示没开 */
+    private int retryCount = 0;
     private long timerEnd = 0L;
+
+    private final Runnable watchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (state == S_LOADING && retryCount < MAX_RETRY && !url.isEmpty()) {
+                retryCount++;
+                startPlayback();
+            }
+        }
+    };
+
+    private final Runnable retryTask = new Runnable() {
+        @Override
+        public void run() {
+            if (retryCount <= MAX_RETRY && !url.isEmpty()) {
+                startPlayback();
+            }
+        }
+    };
 
     public class LocalBinder extends Binder {
         public RadioService get() {
@@ -129,16 +151,31 @@ public class RadioService extends Service {
         notifyState();
     }
 
-    /** 开始播放一个台。会先释放旧播放器。 */
+    /** 开始播放一个台。 */
     public void play(String stationName, String stationUrl) {
-        releasePlayer();
         name = stationName;
         url = stationUrl;
+        retryCount = 0;
         error = "";
+        startPlayback();
+    }
+
+    private void startPlayback() {
+        releasePlayer();
+        if (url.isEmpty()) {
+            state = S_IDLE;
+            notifyState();
+            return;
+        }
+
         state = S_LOADING;
         notifyState();
         startForegroundSafe();
         updateNotification();
+
+        handler.removeCallbacks(watchdog);
+        handler.removeCallbacks(retryTask);
+        handler.postDelayed(watchdog, 15000L);
 
         try {
             AudioAttributes attrs = new AudioAttributes.Builder()
@@ -154,10 +191,11 @@ public class RadioService extends Service {
 
             HlsMediaSource source = new HlsMediaSource.Factory(http)
                     .setAllowChunklessPreparation(true)
-                    .createMediaSource(MediaItem.fromUri(stationUrl));
+                    .createMediaSource(MediaItem.fromUri(url));
 
             player = new ExoPlayer.Builder(this).build();
-            player.setAudioAttributes(attrs, true);
+            // 第二个参数 false：不接管音频焦点，避免被别的播放器卡住一直不出声
+            player.setAudioAttributes(attrs, false);
             player.setWakeMode(C.WAKE_MODE_NETWORK);
             player.addListener(new Player.Listener() {
                 @Override
@@ -166,6 +204,8 @@ public class RadioService extends Service {
                         state = S_LOADING;
                     } else if (playbackState == Player.STATE_READY) {
                         state = S_PLAYING;
+                        retryCount = 0;
+                        handler.removeCallbacks(watchdog);
                     } else if (playbackState == Player.STATE_ENDED) {
                         state = S_IDLE;
                     }
@@ -175,7 +215,15 @@ public class RadioService extends Service {
 
                 @Override
                 public void onPlayerError(PlaybackException e) {
-                    fail("直播流连不上，看看网络");
+                    handler.removeCallbacks(watchdog);
+                    if (retryCount < MAX_RETRY) {
+                        retryCount++;
+                        state = S_LOADING;
+                        notifyState();
+                        handler.postDelayed(retryTask, 2000L);
+                    } else {
+                        fail("连不上这个台，换个台试试");
+                    }
                 }
             });
             player.setMediaSource(source);
@@ -196,8 +244,11 @@ public class RadioService extends Service {
 
     /** 停止播放并取消定时，退出前台服务。 */
     public void stopAll() {
+        handler.removeCallbacks(watchdog);
+        handler.removeCallbacks(retryTask);
         releasePlayer();
         timerEnd = 0L;
+        retryCount = 0;
         state = S_IDLE;
         stopForegroundSafe();
         notifyState();

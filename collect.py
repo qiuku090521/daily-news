@@ -85,12 +85,14 @@ main{padding:6px 12px 48px;max-width:720px;margin:0 auto}
 .wxentry{display:flex;align-items:center;justify-content:space-between;gap:10px;background:linear-gradient(135deg,rgba(90,140,255,.15),rgba(90,140,255,.05));border-radius:14px;padding:13px 15px;margin:12px 0 4px;text-decoration:none;color:inherit}
 .wxentry .wl{font-size:14.5px;line-height:1.45}
 .wxentry .wr{font-size:12px;opacity:.5;white-space:nowrap}
+.wxentry.radio{background:linear-gradient(135deg,rgba(255,150,80,.16),rgba(255,150,80,.05));margin:8px 0 4px}
 </style>
 </head>
 <body>
 <header><h1>今日简报</h1><div class="date">__DATE__</div><div class="ts">__TIME__ 更新</div></header>
 <main>
 <a class="wxentry" href="weather.html?d=__DATEKEY__">__WXBRIEF__</a>
+<a class="wxentry radio" href="qiku://radio"><span class="wl">广播 · 央广 7 个台直播</span><span class="wr">收听 ›</span></a>
 __BODY__
 </main>
 </body>
