@@ -90,7 +90,7 @@ main{padding:6px 12px 48px;max-width:720px;margin:0 auto}
 <body>
 <header><h1>今日简报</h1><div class="date">__DATE__</div><div class="ts">__TIME__ 更新</div></header>
 <main>
-<a class="wxentry" href="weather.html">__WXBRIEF__</a>
+<a class="wxentry" href="weather.html?d=__DATEKEY__">__WXBRIEF__</a>
 __BODY__
 </main>
 </body>
@@ -459,6 +459,7 @@ def render(data, path, wx=None):
 
     out = (TPL.replace("__DATE__", date_text)
               .replace("__TIME__", now.strftime("%H:%M"))
+              .replace("__DATEKEY__", now.strftime("%Y%m%d%H"))
               .replace("__WXBRIEF__", brief)
               .replace("__BODY__", "\n".join(parts)))
     path.write_text(out, encoding="utf-8")
@@ -709,7 +710,7 @@ main{padding:6px 12px 48px;max-width:720px;margin:0 auto}
 </head>
 <body>
 <header>
-  <a class="back" href="index.html">‹ 返回今日简报</a>
+  <a class="back" href="index.html?d=__DATEKEY__">‹ 返回今日简报</a>
   <h1>天气</h1>
   <div class="city" id="cityname">__CITY__</div>
   <div class="ts">__UPDATED__ 数据 · 打开时会自动刷新</div>
@@ -889,6 +890,7 @@ def render_weather(wx, path):
               .replace("__HOURS__", _wx_hours_html(wx["hours"]))
               .replace("__AIR__", _wx_air_html(wx["air"]))
               .replace("__UPDATED__", now.strftime("%m-%d %H:%M"))
+              .replace("__DATEKEY__", now.strftime("%Y%m%d%H"))
               .replace("__LAT__", str(wx["lat"]))
               .replace("__LON__", str(wx["lon"]))
               .replace("__WXJSON__", json.dumps({"city": wx["city"]}, ensure_ascii=False)))
