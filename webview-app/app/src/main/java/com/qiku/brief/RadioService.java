@@ -79,7 +79,7 @@ public class RadioService extends Service {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             stopAll();
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private final Runnable ticker = new Runnable() {
@@ -158,6 +158,7 @@ public class RadioService extends Service {
 
             player = new ExoPlayer.Builder(this).build();
             player.setAudioAttributes(attrs, true);
+            player.setWakeMode(C.WAKE_MODE_NETWORK);
             player.addListener(new Player.Listener() {
                 @Override
                 public void onPlaybackStateChanged(int playbackState) {

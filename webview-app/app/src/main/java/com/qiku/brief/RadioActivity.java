@@ -291,7 +291,7 @@ public class RadioActivity extends Activity {
                 if (same && service.getState() == RadioService.S_PLAYING) {
                     service.stopAll();
                 } else {
-                    service.play(STATIONS[index][0], STATIONS[index][2]);
+                    beginPlay(STATIONS[index][0], STATIONS[index][2]);
                 }
             }
         };
@@ -359,11 +359,20 @@ public class RadioActivity extends Activity {
         String cur = service.getCurrentName();
         for (int i = 0; i < STATIONS.length; i++) {
             if (STATIONS[i][0].equals(cur)) {
-                service.play(cur, STATIONS[i][2]);
+                beginPlay(cur, STATIONS[i][2]);
                 return;
             }
         }
-        service.play(STATIONS[0][0], STATIONS[0][2]);
+        beginPlay(STATIONS[0][0], STATIONS[0][2]);
+    }
+
+    /** 先让服务以 startService 方式活着，这样锁屏解绑 Activity 后它不会被顺手销毁。 */
+    private void beginPlay(String stationName, String stationUrl) {
+        try {
+            startService(new Intent(this, RadioService.class));
+        } catch (Exception ignored) {
+        }
+        if (service != null) service.play(stationName, stationUrl);
     }
 
     private void refresh() {
