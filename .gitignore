@@ -12,3 +12,10 @@ run_local.ps1
 
 # 临时图片
 *.png
+
+# Android 构建产物
+.gradle/
+build/
+local.properties
+*.apk
+*.keystore
