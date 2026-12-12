@@ -7,19 +7,25 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.media.AudioAttributes;
-import android.media.AudioManager;
-import android.media.MediaPlayer;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 
+import com.google.android.exoplayer2.C;
+import com.google.android.exoplayer2.ExoPlayer;
+import com.google.android.exoplayer2.MediaItem;
+import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.Player;
+import com.google.android.exoplayer2.audio.AudioAttributes;
+import com.google.android.exoplayer2.source.hls.HlsMediaSource;
+import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
+
 /**
  * 后台广播播放服务。
- * 前台服务常驻，锁屏、切后台都不会被系统回收。
- * 定时关闭到点后自动停止并退出前台状态。
+ * 用 ExoPlayer 播 HLS 直播流，比系统 MediaPlayer 对直播列表的支持稳得多。
+ * 前台服务常驻，锁屏和切后台都不中断；定时到点自动停。
  */
 public class RadioService extends Service {
 
@@ -39,12 +45,13 @@ public class RadioService extends Service {
     private final IBinder binder = new LocalBinder();
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    private MediaPlayer player;
+    private ExoPlayer player;
     private String name = "";
     private String url = "";
     private int state = S_IDLE;
     private String error = "";
     private Listener listener;
+    private boolean foreground = false;
 
     /** 定时关闭：0 表示没开 */
     private long timerEnd = 0L;
@@ -81,10 +88,9 @@ public class RadioService extends Service {
             if (timerEnd > 0L && System.currentTimeMillis() >= timerEnd) {
                 timerEnd = 0L;
                 stopAll();
-                notifyState();
-            } else if (timerEnd > 0L && state == S_PLAYING) {
+            } else if (timerEnd > 0L) {
                 updateNotification();
-                if (listener != null) notifyState();
+                if (listener != null) listener.onRadioState(state, name, error);
             }
             handler.postDelayed(this, 1000L);
         }
@@ -92,7 +98,7 @@ public class RadioService extends Service {
 
     public void setListener(Listener l) {
         listener = l;
-        if (l != null) notifyState();
+        if (l != null) l.onRadioState(state, name, error);
     }
 
     private void notifyState() {
@@ -105,10 +111,6 @@ public class RadioService extends Service {
 
     public String getCurrentName() {
         return name;
-    }
-
-    public long getTimerEnd() {
-        return timerEnd;
     }
 
     public long getRemainMs() {
@@ -135,50 +137,49 @@ public class RadioService extends Service {
         error = "";
         state = S_LOADING;
         notifyState();
-        updateNotification();
         startForegroundSafe();
+        updateNotification();
 
         try {
-            player = new MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build());
-            player.setDataSource(stationUrl);
-            player.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build();
+
+            DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                    .setUserAgent("Mozilla/5.0 (Linux; Android 10; MI 4LTE)")
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(15000)
+                    .setReadTimeoutMs(15000);
+
+            HlsMediaSource source = new HlsMediaSource.Factory(http)
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(MediaItem.fromUri(stationUrl));
+
+            player = new ExoPlayer.Builder(this).build();
+            player.setAudioAttributes(attrs, true);
+            player.addListener(new Player.Listener() {
                 @Override
-                public void onPrepared(MediaPlayer mp) {
-                    try {
-                        mp.start();
-                        state = S_PLAYING;
-                        notifyState();
-                        updateNotification();
-                    } catch (Exception e) {
-                        fail("播放启动失败");
-                    }
-                }
-            });
-            player.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                @Override
-                public boolean onError(MediaPlayer mp, int what, int extra) {
-                    fail("直播流连不上，检查一下网络");
-                    return true;
-                }
-            });
-            player.setOnInfoListener(new MediaPlayer.OnInfoListener() {
-                @Override
-                public boolean onInfo(MediaPlayer mp, int what, int extra) {
-                    if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START && state == S_PLAYING) {
+                public void onPlaybackStateChanged(int playbackState) {
+                    if (playbackState == Player.STATE_BUFFERING) {
                         state = S_LOADING;
-                        notifyState();
-                    } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                    } else if (playbackState == Player.STATE_READY) {
                         state = S_PLAYING;
-                        notifyState();
+                    } else if (playbackState == Player.STATE_ENDED) {
+                        state = S_IDLE;
                     }
-                    return false;
+                    notifyState();
+                    updateNotification();
+                }
+
+                @Override
+                public void onPlayerError(PlaybackException e) {
+                    fail("直播流连不上，看看网络");
                 }
             });
-            player.prepareAsync();
+            player.setMediaSource(source);
+            player.setPlayWhenReady(true);
+            player.prepare();
         } catch (Exception e) {
             fail("播放器初始化失败");
         }
@@ -197,18 +198,15 @@ public class RadioService extends Service {
         releasePlayer();
         timerEnd = 0L;
         state = S_IDLE;
-        notifyState();
         stopForegroundSafe();
+        notifyState();
         updateNotification();
     }
 
     private void releasePlayer() {
         if (player != null) {
             try {
-                player.reset();
-            } catch (Exception ignored) {
-            }
-            try {
+                player.stop();
                 player.release();
             } catch (Exception ignored) {
             }
@@ -230,13 +228,16 @@ public class RadioService extends Service {
     }
 
     private void startForegroundSafe() {
+        if (foreground) return;
         try {
             startForeground(NOTIF_ID, buildNotification());
+            foreground = true;
         } catch (Exception ignored) {
         }
     }
 
     private void stopForegroundSafe() {
+        if (!foreground) return;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(Service.STOP_FOREGROUND_REMOVE);
@@ -245,6 +246,7 @@ public class RadioService extends Service {
             }
         } catch (Exception ignored) {
         }
+        foreground = false;
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.cancel(NOTIF_ID);
@@ -253,6 +255,7 @@ public class RadioService extends Service {
     }
 
     private void updateNotification() {
+        if (!foreground) return;
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(NOTIF_ID, buildNotification());
