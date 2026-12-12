@@ -82,11 +82,15 @@ main{padding:6px 12px 48px;max-width:720px;margin:0 auto}
 .pill.hw{background:rgba(120,200,140,.20)}
 .pill.gm{background:rgba(160,130,255,.20)}
 .pill.tk{background:rgba(120,170,255,.20)}
+.wxentry{display:flex;align-items:center;justify-content:space-between;gap:10px;background:linear-gradient(135deg,rgba(90,140,255,.15),rgba(90,140,255,.05));border-radius:14px;padding:13px 15px;margin:12px 0 4px;text-decoration:none;color:inherit}
+.wxentry .wl{font-size:14.5px;line-height:1.45}
+.wxentry .wr{font-size:12px;opacity:.5;white-space:nowrap}
 </style>
 </head>
 <body>
 <header><h1>今日简报</h1><div class="date">__DATE__</div><div class="ts">__TIME__ 更新</div></header>
 <main>
+<a class="wxentry" href="weather.html">__WXBRIEF__</a>
 __BODY__
 </main>
 </body>
@@ -418,7 +422,7 @@ def render_card(n, tag=None):
     )
 
 
-def render(data, path):
+def render(data, path, wx=None):
     if isinstance(data, dict):
         memes = data.get("memes") or []
         interests = data.get("interests") or []
@@ -442,9 +446,441 @@ def render(data, path):
     now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
     weekday = "周" + "一二三四五六日"[now.weekday()]
     date_text = "%d年%d月%d日 %s" % (now.year, now.month, now.day, weekday)
+
+    if wx:
+        t = wx["current"]
+        today = wx["days"][0]
+        brief = ('<span class="wl">%s %s · %d°~%d° · %s</span>'
+                 '<span class="wr">天气详情 ›</span>'
+                 % (t["icon"], html.escape(wx["city"]), round(today["tmax"]),
+                    round(today["tmin"]), html.escape(t["text"])))
+    else:
+        brief = '<span class="wl">天气</span><span class="wr">查看 ›</span>'
+
     out = (TPL.replace("__DATE__", date_text)
               .replace("__TIME__", now.strftime("%H:%M"))
+              .replace("__WXBRIEF__", brief)
               .replace("__BODY__", "\n".join(parts)))
+    path.write_text(out, encoding="utf-8")
+
+
+WMO = {
+    0: ("晴", "☀️"), 1: ("晴间多云", "🌤"), 2: ("多云", "⛅"), 3: ("阴", "☁️"),
+    45: ("雾", "🌫"), 48: ("雾凇", "🌫"),
+    51: ("小毛雨", "🌦"), 53: ("毛毛雨", "🌦"), 55: ("大毛雨", "🌧"),
+    56: ("冻毛雨", "🌧"), 57: ("强冻毛雨", "🌧"),
+    61: ("小雨", "🌦"), 63: ("中雨", "🌧"), 65: ("大雨", "🌧"),
+    66: ("冻雨", "🌧"), 67: ("强冻雨", "🌧"),
+    71: ("小雪", "🌨"), 73: ("中雪", "🌨"), 75: ("大雪", "❄️"), 77: ("雪粒", "🌨"),
+    80: ("阵雨", "🌦"), 81: ("强阵雨", "🌧"), 82: ("暴雨", "⛈"),
+    85: ("阵雪", "🌨"), 86: ("强阵雪", "❄️"),
+    95: ("雷阵雨", "⛈"), 96: ("雷雨冰雹", "⛈"), 99: ("强雷雨冰雹", "⛈"),
+}
+
+
+def wmo(code):
+    return WMO.get(code, ("未知", "🌡"))
+
+
+def cn_aqi(pm):
+    """按中国标准用 PM2.5 浓度近似换算 AQI（24 小时均值口径）。"""
+    if pm is None:
+        return None
+    for cl, ch, il, ih in [(0, 35, 0, 50), (35, 75, 50, 100), (75, 115, 100, 150),
+                           (115, 150, 150, 200), (150, 250, 200, 300),
+                           (250, 350, 300, 400), (350, 500, 400, 500)]:
+        if pm <= ch:
+            return int(round((ih - il) / (ch - cl) * (pm - cl) + il))
+    return 500
+
+
+def aqi_level(a):
+    if a is None:
+        return "—", ""
+    for lim, name, cls in [(50, "优", "aq1"), (100, "良", "aq2"),
+                           (150, "轻度污染", "aq3"), (200, "中度污染", "aq4"),
+                           (300, "重度污染", "aq5")]:
+        if a <= lim:
+            return name, cls
+    return "严重污染", "aq6"
+
+
+def fetch_weather(name="涞源县", lat=39.35965, lon=114.69145):
+    """取未来 6 天日级 + 逐小时 + 当前天气 + 空气质量。失败返回 None。"""
+    try:
+        w = requests.get("https://api.open-meteo.com/v1/forecast", params={
+            "latitude": lat, "longitude": lon,
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
+                     "precipitation_probability_max,wind_speed_10m_max,sunrise,sunset",
+            "hourly": "temperature_2m,apparent_temperature,relative_humidity_2m,"
+                      "precipitation_probability,wind_speed_10m,weather_code",
+            "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
+                       "wind_speed_10m,weather_code",
+            "timezone": "Asia/Shanghai", "forecast_days": 6,
+            "wind_speed_unit": "ms",
+        }, headers={"User-Agent": UA}, timeout=20).json()
+        a = requests.get("https://air-quality-api.open-meteo.com/v1/air-quality", params={
+            "latitude": lat, "longitude": lon,
+            "hourly": "pm2_5,pm10",
+            "current": "pm2_5,pm10",
+            "timezone": "Asia/Shanghai", "forecast_days": 3,
+        }, headers={"User-Agent": UA}, timeout=20).json()
+    except Exception as e:
+        print("[天气] 获取失败: %s" % e)
+        return None
+
+    d, h = w["daily"], w["hourly"]
+    days = []
+    for i, day in enumerate(d["time"]):
+        code = d["weather_code"][i]
+        text, icon = wmo(code)
+        days.append({
+            "date": day, "code": code, "text": text, "icon": icon,
+            "tmax": d["temperature_2m_max"][i], "tmin": d["temperature_2m_min"][i],
+            "pop": d["precipitation_probability_max"][i],
+            "wind": d["wind_speed_10m_max"][i],
+            "sunrise": (d["sunrise"][i] or "")[-5:], "sunset": (d["sunset"][i] or "")[-5:],
+        })
+
+    hours = []
+    for i, t in enumerate(h["time"]):
+        hours.append({
+            "t": t, "temp": h["temperature_2m"][i], "feel": h["apparent_temperature"][i],
+            "rh": h["relative_humidity_2m"][i], "pop": h["precipitation_probability"][i],
+            "wind": h["wind_speed_10m"][i], "code": h["weather_code"][i],
+        })
+
+    ch = (a or {}).get("current") or {}
+    pm25 = ch.get("pm2_5")
+    pm10 = ch.get("pm10")
+    aqi = cn_aqi(pm25)
+    lvl, cls = aqi_level(aqi)
+
+    cur = (w.get("current") or {})
+    ctext, cicon = wmo(cur.get("weather_code"))
+    return {
+        "city": name, "lat": lat, "lon": lon,
+        "current": {
+            "temp": cur.get("temperature_2m"), "feel": cur.get("apparent_temperature"),
+            "rh": cur.get("relative_humidity_2m"), "wind": cur.get("wind_speed_10m"),
+            "text": ctext, "icon": cicon,
+        },
+        "days": days, "hours": hours,
+        "air": {"aqi": aqi, "level": lvl, "cls": cls, "pm25": pm25, "pm10": pm10},
+    }
+
+
+def _wx_air_html(air):
+    a = air or {}
+    return (
+        '<div class="aqbig"><b class="%s">%s</b><span>%s</span></div>'
+        '<div class="aqgrid"><div><i>PM2.5</i><b>%.0f</b><small>μg/m³</small></div>'
+        '<div><i>PM10</i><b>%.0f</b><small>μg/m³</small></div></div>'
+        '<p class="note">AQI 按中国标准由 PM2.5 浓度换算，仅供参考</p>'
+        % (a.get("cls", ""), a.get("aqi") if a.get("aqi") is not None else "—",
+           a.get("level", "—"), a.get("pm25") or 0, a.get("pm10") or 0)
+    )
+
+
+def _wx_days_html(days):
+    out = []
+    wd = "一二三四五六日"
+    for i, d in enumerate(days[:5]):
+        dt = datetime.date.fromisoformat(d["date"])
+        label = "今天" if i == 0 else ("明天" if i == 1 else "周" + wd[dt.weekday()])
+        out.append(
+            '<div class="drow"><div class="dlab">%s<small>%d/%d</small></div>'
+            '<div class="dico">%s</div><div class="dtxt">%s</div>'
+            '<div class="dpop">%s</div>'
+            '<div class="dtemp"><b>%d°</b><span>%d°</span></div></div>'
+            % (label, dt.month, dt.day, d["icon"], d["text"],
+               ("💧%d%%" % d["pop"]) if d["pop"] is not None and d["pop"] >= 20 else "",
+               round(d["tmax"]), round(d["tmin"]))
+        )
+    return "".join(out)
+
+
+def _wx_hours_html(hours):
+    """今天剩余小时 + 明天全天。"""
+    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).replace(minute=0, second=0, microsecond=0)
+    today_key = now.strftime("%Y-%m-%d")
+    tomorrow_key = (now + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    blocks = []
+    for title, key, start in [("今天", today_key, now.strftime("%Y-%m-%dT%H:00")),
+                              ("明天", tomorrow_key, None)]:
+        items = []
+        for h in hours:
+            if not h["t"].startswith(key):
+                continue
+            if start and h["t"] < start:
+                continue
+            hour = h["t"][11:13]
+            items.append(
+                '<div class="hcell"><i>%s</i><div class="hico">%s</div>'
+                '<b>%d°</b><span class="hfeel">体感%d°</span>'
+                '<span class="hwind">风%.1f</span><span class="hpop">%s</span></div>'
+                % (hour, wmo(h["code"])[1], round(h["temp"]), round(h["feel"]),
+                   h["wind"] or 0,
+                   ("💧%d%%" % h["pop"]) if h["pop"] is not None and h["pop"] >= 20 else "—")
+            )
+        if items:
+            blocks.append('<div class="hgroup"><div class="hlabel">%s</div>'
+                          '<div class="hscroll">%s</div></div>' % (title, "".join(items)))
+    return "".join(blocks)
+
+
+def _wx_current_html(wx):
+    c = wx["current"]
+    today = wx["days"][0]
+    return (
+        '<div class="nowicon">%s</div>'
+        '<div class="nowtemp">%d<span>°</span></div>'
+        '<div class="nowtext">%s · 体感 %d°</div>'
+        '<div class="nowmeta">最高 %d° / 最低 %d° · 湿度 %d%% · 风 %0.1f m/s</div>'
+        % (c["icon"], round(c["temp"]), c["text"], round(c["feel"]),
+           round(today["tmax"]), round(today["tmin"]),
+           c["rh"] or 0, c["wind"] or 0)
+    )
+
+
+WTPL = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>天气 · __CITY__</title>
+<style>
+:root{color-scheme:light dark}
+*{-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#f7f7f8;color:#16181c;font:16px/1.65 -apple-system,"Noto Sans CJK SC","PingFang SC",sans-serif}
+@media (prefers-color-scheme:dark){body{background:#111214;color:#e6e8eb}}
+a{color:inherit;text-decoration:none}
+header{padding:18px 16px 4px;max-width:720px;margin:0 auto}
+.back{font-size:13px;opacity:.5;display:inline-block;margin-bottom:10px}
+h1{font-size:19px;margin:0 0 3px;font-weight:700;letter-spacing:.5px}
+.city{font-size:15px;opacity:.8;font-weight:600}
+.ts{font-size:12px;opacity:.45;margin-top:3px}
+main{padding:6px 12px 48px;max-width:720px;margin:0 auto}
+.hero{background:linear-gradient(135deg,rgba(90,140,255,.16),rgba(90,140,255,.05));border-radius:16px;padding:18px 16px 16px;margin:12px 0 6px}
+.nowicon{font-size:34px;line-height:1}
+.nowtemp{font-size:56px;font-weight:200;line-height:1.05;letter-spacing:-2px}
+.nowtemp span{font-size:26px;vertical-align:top;opacity:.5}
+.nowtext{font-size:15px;opacity:.85;margin-top:2px}
+.nowmeta{font-size:12px;opacity:.55;margin-top:6px}
+.sec{font-size:12px;font-weight:600;opacity:.5;letter-spacing:1px;margin:22px 4px 8px}
+.drow{display:flex;align-items:center;gap:8px;background:rgba(127,127,127,.10);border-radius:12px;padding:11px 14px;margin:8px 0}
+.dlab{width:56px;font-size:14px;font-weight:600}
+.dlab small{display:block;font-size:10.5px;opacity:.45;font-weight:400}
+.dico{width:26px;font-size:18px;text-align:center}
+.dtxt{flex:1;font-size:13.5px;opacity:.8}
+.dpop{font-size:11px;opacity:.5;margin-right:2px}
+.dtemp{width:76px;text-align:right;font-size:14px}
+.dtemp b{font-weight:600}
+.dtemp span{opacity:.5;margin-left:6px}
+.hgroup{margin:10px 0 4px}
+.hlabel{font-size:12px;opacity:.55;margin:0 4px 6px}
+.hscroll{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;-webkit-overflow-scrolling:touch}
+.hcell{flex:0 0 62px;background:rgba(127,127,127,.10);border-radius:12px;padding:9px 6px;text-align:center}
+.hcell i{font-style:normal;font-size:11px;opacity:.55}
+.hico{font-size:16px;margin:3px 0}
+.hcell b{display:block;font-size:14.5px}
+.hfeel{display:block;font-size:10px;opacity:.5}
+.hwind{display:block;font-size:10px;opacity:.45}
+.hpop{display:block;font-size:10px;opacity:.6;color:#3b82f6}
+.aqbig{display:flex;align-items:baseline;gap:10px;margin-bottom:10px}
+.aqbig b{font-size:34px;font-weight:300;line-height:1}
+.aqbig span{font-size:14px;opacity:.7}
+.aqgrid{display:flex;gap:10px}
+.aqgrid>div{flex:1;background:rgba(127,127,127,.10);border-radius:12px;padding:11px 12px}
+.aqgrid i{font-style:normal;display:block;font-size:11px;opacity:.5}
+.aqgrid b{font-size:20px;font-weight:500}
+.aqgrid small{font-size:10.5px;opacity:.45;margin-left:3px}
+.aq1{color:#16a34a}.aq2{color:#ca8a04}.aq3{color:#ea580c}.aq4{color:#dc2626}.aq5{color:#9333ea}.aq6{color:#7f1d1d}
+.note{font-size:11px;opacity:.4;margin:10px 2px 0}
+.switch{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 0}
+.switch button{border:0;background:rgba(127,127,127,.12);color:inherit;font:13px/1 inherit;padding:8px 12px;border-radius:20px}
+.switch button.on{background:rgba(90,140,255,.2);font-weight:600}
+#find{flex:1;min-width:120px;border:0;background:rgba(127,127,127,.12);color:inherit;font:13px inherit;padding:8px 12px;border-radius:20px}
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="index.html">‹ 返回今日简报</a>
+  <h1>天气</h1>
+  <div class="city" id="cityname">__CITY__</div>
+  <div class="ts">__UPDATED__ 数据 · 打开时会自动刷新</div>
+</header>
+<main>
+  <div class="hero" id="cur">__CUR__</div>
+
+  <div class="sec">未来 5 天</div>
+  <div id="days">__DAYS__</div>
+
+  <div class="sec">逐小时 · 今天与明天</div>
+  <div id="hours">__HOURS__</div>
+
+  <div class="sec">空气质量</div>
+  <div class="card" id="air" style="background:rgba(127,127,127,.10);border-radius:14px;padding:16px">__AIR__</div>
+
+  <div class="sec">切换地区</div>
+  <div class="switch">
+    <button data-name="涞源县" data-lat="39.35965" data-lon="114.69145">涞源县</button>
+    <button data-name="保定" data-lat="38.8740" data-lon="115.4646">保定</button>
+    <button data-name="北京" data-lat="39.9042" data-lon="116.4074">北京</button>
+    <button data-name="石家庄" data-lat="38.0428" data-lon="114.5149">石家庄</button>
+  </div>
+  <div class="switch" style="margin-top:8px">
+    <input id="find" placeholder="搜其他城市，回车确认">
+  </div>
+</main>
+<script>
+window.WX = __WXJSON__;
+
+var DEF = {name:"__CITY__", lat:__LAT__, lon:__LON__};
+var loc = DEF;
+try { var s = localStorage.getItem("wxloc"); if (s) loc = JSON.parse(s); } catch(e) {}
+
+var WMO = {0:["晴","☀️"],1:["晴间多云","🌤"],2:["多云","⛅"],3:["阴","☁️"],45:["雾","🌫"],48:["雾凇","🌫"],
+51:["小毛雨","🌦"],53:["毛毛雨","🌦"],55:["大毛雨","🌧"],56:["冻毛雨","🌧"],57:["强冻毛雨","🌧"],
+61:["小雨","🌦"],63:["中雨","🌧"],65:["大雨","🌧"],66:["冻雨","🌧"],67:["强冻雨","🌧"],
+71:["小雪","🌨"],73:["中雪","🌨"],75:["大雪","❄️"],77:["雪粒","🌨"],80:["阵雨","🌦"],81:["强阵雨","🌧"],
+82:["暴雨","⛈"],85:["阵雪","🌨"],86:["强阵雪","❄️"],95:["雷阵雨","⛈"],96:["雷雨冰雹","⛈"],99:["强雷雨冰雹","⛈"]};
+function wmo(c){ var x = WMO[c]; return x || ["未知","🌡"]; }
+
+function cnAqi(pm){
+  if (pm === null || pm === undefined) return null;
+  var bp = [[0,35,0,50],[35,75,50,100],[75,115,100,150],[115,150,150,200],[150,250,200,300],[250,350,300,400],[350,500,400,500]];
+  for (var i=0;i<bp.length;i++){ var b=bp[i]; if (pm <= b[1]) return Math.round((b[3]-b[2])/(b[1]-b[0])*(pm-b[0])+b[2]); }
+  return 500;
+}
+function aqiLv(a){
+  if (a === null) return ["—",""];
+  if (a<=50) return ["优","aq1"]; if (a<=100) return ["良","aq2"];
+  if (a<=150) return ["轻度污染","aq3"]; if (a<=200) return ["中度污染","aq4"];
+  if (a<=300) return ["重度污染","aq5"]; return ["严重污染","aq6"];
+}
+function r0(x){ return Math.round(x); }
+function pad(n){ return n<10 ? "0"+n : ""+n; }
+
+function render(w, air){
+  var d = w.daily, h = w.hourly, c = w.current;
+  var cd = wmo(c.weather_code);
+  document.getElementById("cityname").textContent = loc.name;
+  document.getElementById("cur").innerHTML =
+    '<div class="nowicon">'+cd[1]+'</div>'+
+    '<div class="nowtemp">'+r0(c.temperature_2m)+'<span>°</span></div>'+
+    '<div class="nowtext">'+cd[0]+' · 体感 '+r0(c.apparent_temperature)+'°</div>'+
+    '<div class="nowmeta">最高 '+r0(d.temperature_2m_max[0])+'° / 最低 '+r0(d.temperature_2m_min[0])+
+    '° · 湿度 '+r0(c.relative_humidity_2m)+'% · 风 '+c.wind_speed_10m.toFixed(1)+' m/s</div>';
+
+  var wd = ["周一","周二","周三","周四","周五","周六","周日"];
+  var html = "";
+  for (var i=0;i<5 && i<d.time.length;i++){
+    var dt = new Date(d.time[i]+"T00:00:00");
+    var lab = i===0 ? "今天" : (i===1 ? "明天" : wd[(dt.getDay()+6)%7]);
+    var ic = wmo(d.weather_code[i]);
+    var pop = d.precipitation_probability_max[i];
+    html += '<div class="drow"><div class="dlab">'+lab+'<small>'+(dt.getMonth()+1)+'/'+dt.getDate()+'</small></div>'+
+      '<div class="dico">'+ic[1]+'</div><div class="dtxt">'+ic[0]+'</div>'+
+      '<div class="dpop">'+(pop>=20 ? '💧'+pop+'%' : '')+'</div>'+
+      '<div class="dtemp"><b>'+r0(d.temperature_2m_max[i])+'°</b><span>'+r0(d.temperature_2m_min[i])+'°</span></div></div>';
+  }
+  document.getElementById("days").innerHTML = html;
+
+  var now = new Date();
+  var tk = now.getFullYear()+"-"+pad(now.getMonth()+1)+"-"+pad(now.getDate());
+  var tm = new Date(now.getTime()+86400000);
+  var mk = tm.getFullYear()+"-"+pad(tm.getMonth()+1)+"-"+pad(tm.getDate());
+  var curHour = now.getFullYear()+"-"+pad(now.getMonth()+1)+"-"+pad(now.getDate())+"T"+pad(now.getHours())+":00";
+  var blocks = "";
+  [[ "今天", tk, curHour ], [ "明天", mk, null ]].forEach(function(g){
+    var cells = "";
+    for (var i=0;i<h.time.length;i++){
+      var t = h.time[i];
+      if (t.indexOf(g[1])!==0) continue;
+      if (g[2] && t < g[2]) continue;
+      var ic = wmo(h.weather_code[i]);
+      var pop = h.precipitation_probability[i];
+      cells += '<div class="hcell"><i>'+t.substr(11,2)+'</i><div class="hico">'+ic[1]+'</div>'+
+        '<b>'+r0(h.temperature_2m[i])+'°</b><span class="hfeel">体感'+r0(h.apparent_temperature[i])+'°</span>'+
+        '<span class="hwind">风'+h.wind_speed_10m[i].toFixed(1)+'</span>'+
+        '<span class="hpop">'+(pop>=20 ? '💧'+pop+'%' : '—')+'</span></div>';
+    }
+    if (cells) blocks += '<div class="hgroup"><div class="hlabel">'+g[0]+'</div><div class="hscroll">'+cells+'</div></div>';
+  });
+  document.getElementById("hours").innerHTML = blocks;
+
+  if (air && air.current){
+    var pm25 = air.current.pm2_5, pm10 = air.current.pm10;
+    var a = cnAqi(pm25), lv = aqiLv(a);
+    document.getElementById("air").innerHTML =
+      '<div class="aqbig"><b class="'+lv[1]+'">'+(a===null?'—':a)+'</b><span>'+lv[0]+'</span></div>'+
+      '<div class="aqgrid"><div><i>PM2.5</i><b>'+r0(pm25)+'</b><small>μg/m³</small></div>'+
+      '<div><i>PM10</i><b>'+r0(pm10)+'</b><small>μg/m³</small></div></div>'+
+      '<p class="note">AQI 按中国标准由 PM2.5 浓度换算，仅供参考</p>';
+  }
+  var btns = document.querySelectorAll(".switch button");
+  for (var i=0;i<btns.length;i++){
+    btns[i].className = (btns[i].dataset.name === loc.name) ? "on" : "";
+  }
+}
+
+function load(){
+  var q = "latitude="+loc.lat+"&longitude="+loc.lon+"&timezone=Asia%2FShanghai&wind_speed_unit=ms";
+  var u1 = "https://api.open-meteo.com/v1/forecast?"+q+
+    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset"+
+    "&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,wind_speed_10m,weather_code"+
+    "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code&forecast_days=6";
+  var u2 = "https://air-quality-api.open-meteo.com/v1/air-quality?"+q+
+    "&hourly=pm2_5,pm10&current=pm2_5,pm10&forecast_days=3";
+  Promise.all([
+    fetch(u1).then(function(r){return r.json();}),
+    fetch(u2).then(function(r){return r.json();}).catch(function(){return null;})
+  ]).then(function(res){ render(res[0], res[1]); }).catch(function(){});
+}
+
+var btns = document.querySelectorAll(".switch button[data-lat]");
+for (var i=0;i<btns.length;i++){
+  btns[i].onclick = function(){
+    loc = {name:this.dataset.name, lat:parseFloat(this.dataset.lat), lon:parseFloat(this.dataset.lon)};
+    try{ localStorage.setItem("wxloc", JSON.stringify(loc)); }catch(e){}
+    load();
+  };
+}
+var find = document.getElementById("find");
+if (find) find.onkeydown = function(e){
+  if (e.key !== "Enter") return;
+  var kw = this.value.trim();
+  if (!kw) return;
+  fetch("https://geocoding-api.open-meteo.com/v1/search?name="+encodeURIComponent(kw)+"&count=1&language=zh&format=json")
+    .then(function(r){return r.json();}).then(function(g){
+      if (!g.results || !g.results.length){ alert("没找到这个地方"); return; }
+      var x = g.results[0];
+      loc = {name:x.name, lat:x.latitude, lon:x.longitude};
+      try{ localStorage.setItem("wxloc", JSON.stringify(loc)); }catch(e){}
+      find.value = ""; find.placeholder = "已切到 " + x.name + "，可继续搜";
+      load();
+    }).catch(function(){ alert("搜索失败，检查网络"); });
+};
+
+try { if (loc.lat !== DEF.lat) load(); } catch(e) {}
+</script>
+</body>
+</html>
+"""
+
+
+def render_weather(wx, path):
+    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+    out = (WTPL.replace("__CITY__", wx["city"])
+              .replace("__CUR__", _wx_current_html(wx))
+              .replace("__DAYS__", _wx_days_html(wx["days"]))
+              .replace("__HOURS__", _wx_hours_html(wx["hours"]))
+              .replace("__AIR__", _wx_air_html(wx["air"]))
+              .replace("__UPDATED__", now.strftime("%m-%d %H:%M"))
+              .replace("__LAT__", str(wx["lat"]))
+              .replace("__LON__", str(wx["lon"]))
+              .replace("__WXJSON__", json.dumps({"city": wx["city"]}, ensure_ascii=False)))
     path.write_text(out, encoding="utf-8")
 
 
@@ -469,7 +905,16 @@ def main():
     (DOCS / "daily.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    render(data, DOCS / "index.html")
+
+    wx = fetch_weather()
+    if wx:
+        render_weather(wx, DOCS / "weather.html")
+        print("天气: %s 当前 %s° %s" % (wx["city"], round(wx["current"]["temp"]),
+                                      wx["current"]["text"]))
+    else:
+        print("[天气] 没取到，天气页保留上一次的")
+
+    render(data, DOCS / "index.html", wx)
     print("done -> docs/index.html (%d bytes)" % (DOCS / "index.html").stat().st_size)
 
 

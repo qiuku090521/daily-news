@@ -37,7 +37,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     private static final String HOME = "https://qiuku090521.github.io/daily-news/";
-    private static final String CACHE_HTML = "last.html";
+    private static final String HOST = "https://qiuku090521.github.io";
     private static final String CACHE_TIME = "last.time";
     private static final long STALE_MS = 15L * 60L * 1000L;
 
@@ -82,15 +82,15 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 lastLoad = System.currentTimeMillis();
-                if (!showingCache && url != null && url.startsWith("https://qiuku090521.github.io")) {
-                    saveSnapshot(view);
+                if (!showingCache && url != null && url.startsWith(HOST)) {
+                    saveSnapshot(view, url);
                 }
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
-                    showSnapshot("网络没连上");
+                    showSnapshot(request.getUrl() == null ? HOME : request.getUrl().toString(), "网络没连上");
                 }
             }
         });
@@ -99,8 +99,18 @@ public class MainActivity extends Activity {
         if (online()) {
             web.loadUrl(freshUrl());
         } else {
-            showSnapshot("当前没有网络");
+            showSnapshot(HOME, "当前没有网络");
         }
+    }
+
+    /** 每个页面各自一个存档名，天气页和简报页互不覆盖。 */
+    private String keyOf(String url) {
+        if (url == null || url.isEmpty()) return "home";
+        int q = url.indexOf('?');
+        if (q > 0) url = url.substring(0, q);
+        int f = url.indexOf('#');
+        if (f > 0) url = url.substring(0, f);
+        return "p" + Integer.toHexString(url.hashCode());
     }
 
     /** 每次带一个时间戳，绕开网页与 WebView 的缓存，保证拿到最新一期。 */
@@ -119,24 +129,35 @@ public class MainActivity extends Activity {
     }
 
     /** 页面加载完成后，把当前 DOM 存一份，供断网时使用。 */
-    private void saveSnapshot(final WebView view) {
+    private void saveSnapshot(final WebView view, final String url) {
         view.evaluateJavascript("document.documentElement.outerHTML", new ValueCallback<String>() {
             @Override
             public void onReceiveValue(String value) {
                 try {
                     String html = new JSONTokener(value).nextValue().toString();
                     if (html == null || html.length() < 200) return;
-                    writeFile(CACHE_HTML, html);
-                    writeFile(CACHE_TIME, String.valueOf(System.currentTimeMillis()));
+                    String key = keyOf(url);
+                    writeFile(key + ".html", html);
+                    writeFile(key + ".time", String.valueOf(System.currentTimeMillis()));
                 } catch (Exception ignored) {
                 }
             }
         });
     }
 
-    /** 断网：读取上次存档，并在顶部插入一条提示。 */
-    private void showSnapshot(String reason) {
-        String html = readFile(CACHE_HTML);
+    /** 断网：读取该页面上次的存档，并在顶部插入一条提示。 */
+    private void showSnapshot(String url, String reason) {
+        String key = keyOf(url);
+        String html = readFile(key + ".html");
+        String stamp = readableTime(readFile(key + ".time"));
+        if (html == null || html.isEmpty()) {
+            String homeKey = keyOf(HOME);
+            if (!homeKey.equals(key)) {
+                key = homeKey;
+                html = readFile(key + ".html");
+                stamp = readableTime(readFile(key + ".time"));
+            }
+        }
         if (html == null || html.isEmpty()) {
             web.loadDataWithBaseURL(HOME,
                     "<html><body style='font-family:sans-serif;padding:40px;color:#888'>"
@@ -147,12 +168,12 @@ public class MainActivity extends Activity {
         }
 
         showingCache = true;
-        String stamp = readableTime(readFile(CACHE_TIME));
         String banner = "<div style=\"margin:0;padding:10px 16px;background:#FFE9C7;color:#7A5100;"
                 + "font:13px/1.5 -apple-system,sans-serif;\">离线模式 · 显示 " + stamp + " 的存档，联网后会自动更新</div>";
 
         String injected = html.replaceFirst("(?i)<body[^>]*>", "$0" + banner);
-        web.loadDataWithBaseURL(HOME, injected, "text/html", "utf-8", null);
+        String base = key.equals(keyOf(HOME)) ? HOME : url;
+        web.loadDataWithBaseURL(base, injected, "text/html", "utf-8", null);
         Toast.makeText(this, "已切换到离线存档", Toast.LENGTH_SHORT).show();
     }
 
