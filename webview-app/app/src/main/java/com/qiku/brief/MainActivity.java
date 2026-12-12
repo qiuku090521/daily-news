@@ -1,4 +1,4 @@
-﻿package com.qiku.brief;
+package com.qiku.brief;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
