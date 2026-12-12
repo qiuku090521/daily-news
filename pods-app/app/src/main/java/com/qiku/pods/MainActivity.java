@@ -39,7 +39,7 @@ import java.util.UUID;
 public class MainActivity extends Activity {
 
     private static final int REQ_PERM = 7;
-    private static final long SCAN_MS = 12000;
+    private static final long SCAN_MS = 30000;
     private static final UUID UUID_BAS = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     private static final UUID UUID_BATTERY = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
 
@@ -52,6 +52,8 @@ public class MainActivity extends Activity {
     private LinearLayout othersBox, podsCard;
 
     private int gattPending;
+    private int gattOk;
+    private boolean hasPodsData;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -293,12 +295,15 @@ public class MainActivity extends Activity {
                     model, status, batt, caseB);
 
             ui.post(() -> {
+                hasPodsData = true;
                 tvModel.setText(modelName(fm));
                 tvL.setText(pct(fl));
                 tvR.setText(pct(fr));
                 tvC.setText(pct(fc));
                 tvRaw.setText(raw);
                 tvStatus.setText("已读取，数值按 10% 一档");
+                ui.removeCallbacksAndMessages(null);
+                ui.postDelayed(MainActivity.this::stopScan, 1200);
             });
         }
     };
@@ -315,13 +320,13 @@ public class MainActivity extends Activity {
                 public void onServiceConnected(int profile, BluetoothProfile proxy) {
                     if (profile == BluetoothProfile.A2DP) {
                         List<BluetoothDevice> list = ((BluetoothA2dp) proxy).getConnectedDevices();
-                        if (list != null && !list.isEmpty()) {
-                            clearOthers();
+                        clearOthers();
+                        if (list == null || list.isEmpty()) {
+                            addOtherRow("没有已连接的蓝牙耳机", -2);
+                        } else {
+                            gattOk = 0;
                             gattPending = list.size();
                             for (BluetoothDevice d : list) readGatt(d);
-                        } else {
-                            clearOthers();
-                            addOtherRow("没有已连接的蓝牙耳机", -2);
                         }
                         adapter.closeProfileProxy(BluetoothProfile.A2DP, proxy);
                     }
@@ -388,8 +393,19 @@ public class MainActivity extends Activity {
                     if (holder[0] != null) holder[0].close();
                 } catch (Exception ignored) {
                 }
-                ui.post(() -> addOtherRow(name, value));
-                gattPending--;
+                ui.post(() -> {
+                    if (value >= 0) {
+                        gattOk++;
+                        addOtherRow(name, value);
+                    }
+                    gattPending--;
+                    if (gattPending <= 0 && gattOk == 0) {
+                        addOtherRow("没有其他支持电量显示的耳机", -2);
+                        if (!hasPodsData) {
+                            tvStatus.setText("耳机没上报电量，开盖后点重新扫描");
+                        }
+                    }
+                });
             }
         };
 
@@ -402,7 +418,15 @@ public class MainActivity extends Activity {
                         if (holder[0] != null) holder[0].close();
                     } catch (Exception ignored) {
                     }
-                    ui.post(() -> addOtherRow(name, -1));
+                    ui.post(() -> {
+                        gattPending--;
+                        if (gattPending <= 0 && gattOk == 0) {
+                            addOtherRow("没有其他支持电量显示的耳机", -2);
+                            if (!hasPodsData) {
+                                tvStatus.setText("耳机没上报电量，开盖后点重新扫描");
+                            }
+                        }
+                    });
                 }
             }, 7000);
         } catch (Exception e) {
@@ -430,7 +454,7 @@ public class MainActivity extends Activity {
         if (value == -2) {
             v.setText("");
         } else if (value < 0) {
-            v.setText("读不到");
+            v.setText("不支持");
             v.setTextColor(Color.parseColor("#C7C7CC"));
         } else {
             v.setText(value + "%");
@@ -442,6 +466,12 @@ public class MainActivity extends Activity {
 
         othersBox.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private boolean isAppleAudio(String name) {
+        if (name == null) return false;
+        String n = name.toLowerCase();
+        return n.contains("airpods") || n.contains("beats") || n.contains("powerbeats");
     }
 
     private String pct(int nibble) {
